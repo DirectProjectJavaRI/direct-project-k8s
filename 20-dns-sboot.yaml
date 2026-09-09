@@ -1,0 +1,95 @@
+# Direct RI DNS server. Serves DNS (CERT / MX / A records) sourced from config-service
+# on port 53 (TCP + UDP); actuator/HTTP on 8080.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dns-sboot-config
+  namespace: direct-project
+  labels:
+    app: dns-sboot
+type: Opaque
+stringData:
+  direct.webservices.security.basic.user.name: admin
+  direct.webservices.security.basic.user.password: "d1r3ct;"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dns-sboot
+  namespace: direct-project
+  labels:
+    app: dns-sboot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dns-sboot
+  template:
+    metadata:
+      labels:
+        app: dns-sboot
+    spec:
+      containers:
+        - name: dns-sboot
+          image: directproject/dns-sboot:9.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: dns-tcp
+              containerPort: 53
+              protocol: TCP
+            - name: dns-udp
+              containerPort: 53
+              protocol: UDP
+          resources:
+            requests:
+              memory: "384Mi"
+            limits:
+              memory: "1Gi"
+          env:
+            - name: SERVER_PORT
+              value: "8080"
+            # New Relic agent removed (not present in the published image).
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxDirectMemorySize=256m"
+            - name: SPRING_CLOUD_CONFIG_ENABLED
+              value: "false"
+            - name: DIRECT_CONFIG_SERVICE_URL
+              value: "http://config-service:8080/"
+            - name: SPRING_CONFIG_IMPORT
+              value: "optional:configtree:/etc/secrets/"
+          volumeMounts:
+            - name: config-secrets
+              mountPath: /etc/secrets
+              readOnly: true
+      volumes:
+        - name: config-secrets
+          secret:
+            secretName: dns-sboot-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dns-sboot
+  namespace: direct-project
+  labels:
+    app: dns-sboot
+spec:
+  type: ClusterIP
+  selector:
+    app: dns-sboot
+  ports:
+    - name: dns-tcp
+      port: 53
+      targetPort: 53
+      protocol: TCP
+    - name: dns-udp
+      port: 53
+      targetPort: 53
+      protocol: UDP
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP

@@ -1,0 +1,122 @@
+# RabbitMQ broker for the Direct Project RI.
+# Required by every service that uses Spring Cloud Stream (direct-james-server,
+# direct-smtp-mq-gateway, direct-sta-sboot, direct-msg-monitor, xd).
+#
+# A dedicated user ("direct") is created via RABBITMQ_DEFAULT_USER/PASS because the
+# built-in "guest" account is only allowed to connect from localhost and would be
+# rejected for in-cluster (non-loopback) connections.
+#
+# Persistence: the Mnesia data directory (/var/lib/rabbitmq) is backed by a
+# PersistentVolumeClaim so durable queues and persistent messages survive pod
+# restarts. RABBITMQ_NODENAME is pinned to rabbit@localhost so the node name stays
+# stable across restarts even though the Deployment gives each pod a new hostname —
+# otherwise RabbitMQ would not recognise the Mnesia data written by the previous pod.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rabbitmq-credentials
+  namespace: direct-project
+type: Opaque
+stringData:
+  RABBITMQ_DEFAULT_USER: direct
+  RABBITMQ_DEFAULT_PASS: direct
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rabbitmq-data
+  namespace: direct-project
+  labels:
+    app: rabbitmq
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+  # "standard" is the default StorageClass on this docker-desktop cluster
+  # (rancher.io/local-path, node-local persistent storage, WaitForFirstConsumer).
+  # Change this for other clusters (e.g. "gp3" on EKS, "standard-rwo" on GKE).
+  storageClassName: standard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rabbitmq
+  namespace: direct-project
+  labels:
+    app: rabbitmq
+spec:
+  replicas: 1
+  # Recreate (not RollingUpdate): the ReadWriteOnce PVC can only be attached to one
+  # pod at a time, so the old pod must terminate before the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:3.13-management
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: amqp
+              containerPort: 5672
+            - name: management
+              containerPort: 15672
+          envFrom:
+            - secretRef:
+                name: rabbitmq-credentials
+          env:
+            - name: RABBITMQ_NODENAME
+              value: rabbit@localhost
+          resources:
+            requests:
+              memory: "256Mi"
+            limits:
+              memory: "1Gi"
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            initialDelaySeconds: 40
+            periodSeconds: 30
+            timeoutSeconds: 15
+            failureThreshold: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: rabbitmq-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: direct-project
+  labels:
+    app: rabbitmq
+spec:
+  type: ClusterIP
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: 5672
+    - name: management
+      port: 15672
+      targetPort: 15672

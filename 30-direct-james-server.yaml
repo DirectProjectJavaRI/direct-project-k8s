@@ -1,0 +1,149 @@
+# Direct RI James mail server (edge SMTP/IMAP/POP3 + webadmin).
+# Uses embedded Derby for its mailbox store (users, domains, mailboxes, message
+# blobs) and RabbitMQ for the STA last-mile delivery stream.
+#
+# The Derby store (/workspace/var/store) is on a PersistentVolumeClaim so mail and
+# accounts survive pod restarts. conf/ and properties/ are regenerated from
+# templates on every boot, and lucene/ is a rebuildable search index, so those
+# stay as ephemeral emptyDirs.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: direct-james-server-config
+  namespace: direct-project
+  labels:
+    app: direct-james-server
+type: Opaque
+stringData:
+  direct.webservices.security.basic.user.name: admin
+  direct.webservices.security.basic.user.password: "d1r3ct;"
+  james.server.webadmin.username: admin
+  james.server.webadmin.password: d1r3ct
+  spring.datasource.username: app
+  spring.datasource.password: app
+  spring.rabbitmq.host: rabbitmq
+  spring.rabbitmq.port: "5672"
+  spring.rabbitmq.username: direct
+  spring.rabbitmq.password: direct
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: direct-james-server-data
+  namespace: direct-project
+  labels:
+    app: direct-james-server
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+  storageClassName: standard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: direct-james-server
+  namespace: direct-project
+  labels:
+    app: direct-james-server
+spec:
+  replicas: 1
+  # Recreate: embedded Derby holds an exclusive lock on its file DB, and the RWO
+  # PVC attaches to one pod at a time, so the old pod must stop before the new one.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: direct-james-server
+  template:
+    metadata:
+      labels:
+        app: direct-james-server
+    spec:
+      containers:
+        - name: direct-james-server
+          image: directproject/direct-james-server:9.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8084
+              protocol: TCP
+            - containerPort: 1110
+              protocol: TCP
+            - containerPort: 1143
+              protocol: TCP
+            - containerPort: 1587
+              protocol: TCP
+          resources:
+            requests:
+              memory: "384Mi"
+            limits:
+              memory: "1Gi"
+          env:
+            - name: SERVER_PORT
+              value: "8084"
+            - name: JAVA_TOOL_OPTIONS
+              # derby.stream.error.file: Derby's debug log defaults to ./derby.log
+              # under the (read-only) app dir; point it at the writable PVC instead.
+              value: "-XX:MaxDirectMemorySize=256m -Dderby.stream.error.file=/workspace/var/store/derby.log"
+            - name: SPRING_CLOUD_CONFIG_ENABLED
+              value: "false"
+            - name: DIRECT_CONFIG_SERVICE_URL
+              value: "http://config-service:8080/"
+            - name: SPRING_CONFIG_IMPORT
+              value: "optional:configtree:/etc/secrets/"
+          volumeMounts:
+            - name: config-secrets
+              mountPath: /etc/secrets
+              readOnly: true
+            - name: conf-dir
+              mountPath: /workspace/conf
+            - name: properties-dir
+              mountPath: /workspace/properties
+            - name: store-dir
+              mountPath: /workspace/var/store
+            - name: lucene-dir
+              mountPath: /workspace/lucene
+      volumes:
+        - name: config-secrets
+          secret:
+            secretName: direct-james-server-config
+        - name: conf-dir
+          emptyDir: {}
+        - name: properties-dir
+          emptyDir: {}
+        - name: store-dir
+          persistentVolumeClaim:
+            claimName: direct-james-server-data
+        - name: lucene-dir
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: direct-james-server
+  namespace: direct-project
+  labels:
+    app: direct-james-server
+spec:
+  type: ClusterIP
+  selector:
+    app: direct-james-server
+  ports:
+    - name: smtp
+      port: 587
+      targetPort: 1587
+      protocol: TCP
+    - name: imap
+      port: 1143
+      targetPort: 1143
+      protocol: TCP
+    - name: pop3
+      port: 1110
+      targetPort: 1110
+      protocol: TCP
+    - name: http
+      port: 8084
+      targetPort: 8084
+      protocol: TCP

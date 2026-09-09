@@ -1,0 +1,82 @@
+# Direct RI Configuration UI (web front-end for config-service).
+# WAR app on embedded Tomcat, listens on 8080. Log in with the
+# direct.configui.security.user credentials below.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: config-ui-config
+  namespace: direct-project
+  labels:
+    app: config-ui
+type: Opaque
+stringData:
+  # credentials this UI uses to call config-service
+  direct.webservices.security.basic.user.name: admin
+  direct.webservices.security.basic.user.password: "d1r3ct;"
+  # credentials to log in to the UI itself
+  direct.configui.security.user.name: admin
+  direct.configui.security.user.password: direct
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: config-ui
+  namespace: direct-project
+  labels:
+    app: config-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: config-ui
+  template:
+    metadata:
+      labels:
+        app: config-ui
+    spec:
+      containers:
+        - name: config-ui
+          image: directproject/config-ui:9.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              memory: "384Mi"
+            limits:
+              memory: "1Gi"
+          env:
+            - name: SERVER_PORT
+              value: "8080"
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxDirectMemorySize=256m"
+            - name: SPRING_CLOUD_CONFIG_ENABLED
+              value: "false"
+            - name: DIRECT_CONFIG_SERVICE_URL
+              value: "http://config-service:8080/"
+            - name: SPRING_CONFIG_IMPORT
+              value: "optional:configtree:/etc/secrets/"
+          volumeMounts:
+            - name: config-secrets
+              mountPath: /etc/secrets
+              readOnly: true
+      volumes:
+        - name: config-secrets
+          secret:
+            secretName: config-ui-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: config-ui
+  namespace: direct-project
+  labels:
+    app: config-ui
+spec:
+  type: ClusterIP
+  selector:
+    app: config-ui
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

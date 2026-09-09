@@ -1,0 +1,84 @@
+# Direct RI lightweight SMTP -> RabbitMQ gateway. Accepts inbound SMTP and publishes
+# each message onto the "direct-smtp-mq-gateway" stream destination for the STA to pick up.
+# Non-web Spring Boot app (no HTTP/actuator port). SMTP listener defaults to 1025
+# (direct.smtpmqgateway.binding.port); the Service exposes it as 25.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: direct-smtp-mq-gateway-config
+  namespace: direct-project
+  labels:
+    app: direct-smtp-mq-gateway
+type: Opaque
+stringData:
+  spring.rabbitmq.host: rabbitmq
+  spring.rabbitmq.port: "5672"
+  spring.rabbitmq.username: direct
+  spring.rabbitmq.password: direct
+  # Empty = accept connections from any client CIDR (fine for a local cluster).
+  direct.smtpmqgateway.clientwhitelist.cidr: ""
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: direct-smtp-mq-gateway
+  namespace: direct-project
+  labels:
+    app: direct-smtp-mq-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: direct-smtp-mq-gateway
+  template:
+    metadata:
+      labels:
+        app: direct-smtp-mq-gateway
+    spec:
+      containers:
+        - name: direct-smtp-mq-gateway
+          image: directproject/direct-smtp-mq-gateway:9.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: smtp
+              containerPort: 1025
+              protocol: TCP
+          resources:
+            requests:
+              memory: "256Mi"
+            limits:
+              memory: "768Mi"
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxDirectMemorySize=256m"
+            - name: SPRING_CLOUD_CONFIG_ENABLED
+              value: "false"
+            - name: DIRECT_SMTPMQGATEWAY_BINDING_PORT
+              value: "1025"
+            - name: SPRING_CONFIG_IMPORT
+              value: "optional:configtree:/etc/secrets/"
+          volumeMounts:
+            - name: config-secrets
+              mountPath: /etc/secrets
+              readOnly: true
+      volumes:
+        - name: config-secrets
+          secret:
+            secretName: direct-smtp-mq-gateway-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: direct-smtp-mq-gateway
+  namespace: direct-project
+  labels:
+    app: direct-smtp-mq-gateway
+spec:
+  type: ClusterIP
+  selector:
+    app: direct-smtp-mq-gateway
+  ports:
+    - name: smtp
+      port: 25
+      targetPort: 1025
+      protocol: TCP
