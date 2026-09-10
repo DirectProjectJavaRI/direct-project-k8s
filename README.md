@@ -53,6 +53,12 @@ kubectl get pods -n direct-project
 Bring-up order matters loosely (RabbitMQ + config-service first); Kubernetes will
 retry the others until their dependencies are ready.
 
+If the rollout stalls — pods stuck in `Pending` / `ContainerCreating` / `CrashLoopBackOff` —
+see [Notes / caveats](#notes--caveats) below. On a managed platform the usual cause is a
+`PersistentVolumeClaim` that can't bind (the cluster's `StorageClass` isn't `standard`, or
+on EKS the EBS CSI driver isn't installed). `kubectl -n direct-project get pvc` and
+`kubectl -n direct-project describe pod <name>` will show the specific failure.
+
 ## Local Ingress (port-forward)
 
 The commands below use `kubectl port-forward` to give you local access to
@@ -153,5 +159,18 @@ kubectl -n direct-project port-forward svc/direct-james-server 8084:8084  # weba
   Secrets before exposing this anywhere.
 - The STA expects trust anchors / domains / certificates to be configured in
   config-service before mail will actually flow — standing up the pods does not
-  configure a working HISP. `80-bootstrap-domain.yaml` only creates the one domain
-  record needed to get the STA to boot.
+  configure a working HISP.
+- The STA refuses to start until at least one domain exists in config-service, so
+  `80-bootstrap-domain.yaml` seeds a placeholder domain (`direct.example.com`)
+  purely to get it to boot. The STA only needs *some* domain present — once you
+  add your own domain(s), the placeholder can be safely deleted (via the config
+  UI or Configuration Manager).
+
+## More information
+
+The [Kubernetes Deployment](https://directprojectjavari.github.io/docs/direct-project-stock/cloud-native-kubernetes-deployment)
+guide in the DirectProject Java RI documentation covers this deployment model in
+more depth — the generalized topology, per-platform storage classes, and the
+production-hardening topics (RabbitMQ, secrets management, external databases,
+and ingress). See the [Cloud Native HISP Deployment Model](https://directprojectjavari.github.io/docs/direct-project-stock/cloud-native-deployment)
+for the reference implementation as a whole.
