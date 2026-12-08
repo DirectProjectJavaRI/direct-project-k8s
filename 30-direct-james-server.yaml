@@ -1,6 +1,6 @@
 # Direct RI James mail server (edge SMTP/IMAP/POP3 + webadmin).
-# Uses embedded Derby for its mailbox store (users, domains, mailboxes, message
-# blobs) and RabbitMQ for the STA last-mile delivery stream.
+# Uses embedded Derby for its mailbox store (users, mailboxes, message blobs),
+# reads its domain list from the configuration service, and uses RabbitMQ for the STA last-mile delivery stream.
 #
 # The Derby store (/workspace/var/store) is on a PersistentVolumeClaim so mail and
 # accounts survive pod restarts. conf/ and properties/ are regenerated from
@@ -64,7 +64,7 @@ spec:
     spec:
       containers:
         - name: direct-james-server
-          image: directproject/direct-james-server:9.0.0
+          image: directproject/direct-james-server:9.0.1
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8084
